@@ -2,7 +2,10 @@ apply plugin: "java"
 
 version = '1.0'
 
-sourceSets.main.java.srcDirs = ["src"]
+// Mindustry v8 removed/renamed several APIs used by the legacy source tree.
+// Keep the original sources intact and generate a v158.1-compatible source tree at build time.
+def v8SourceDir = layout.buildDirectory.dir("generated-v8-src")
+sourceSets.main.java.srcDirs = [v8SourceDir]
 
 repositories{
     mavenCentral()
@@ -21,6 +24,41 @@ ext{
     jabelVersion = "93fde537c7"
     isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
     sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+}
+
+// Build a compatibility copy of the Java source for v158.1.
+// Changes here mirror API removals/renames verified against Mindustry v158.1 sources/assets.
+tasks.register('prepareV8Sources', Copy){
+    from("src")
+    into(v8SourceDir)
+
+    filteringCharset = 'UTF-8'
+    filter { String line ->
+        // Unit ammo types were removed from UnitType in v8.
+        if(line.contains('import mindustry.type.ammo.ItemAmmoType;')) return null
+        if(line.matches('.*ammoType\\s*=\\s*new\\s+ItemAmmoType\\(.*')) return null
+
+        // ItemDisplay/LiquidDisplay were replaced by StatValues display helpers.
+        line = line.replace('new LiquidDisplay(', 'mindustry.world.meta.StatValues.displayLiquid(')
+        line = line.replace('new ItemDisplay(', 'mindustry.world.meta.StatValues.displayItem(')
+
+        // Sound identifiers now follow the v158.1 asset identifiers.
+        line = line.replace('Sounds.smelter', 'Sounds.loopSmelter')
+        line = line.replace('Sounds.plasmaboom', 'Sounds.explosion')
+        line = line.replace('Sounds.missileSmall', 'Sounds.shootMissileSmall')
+        line = line.replace('Sounds.shootBig', 'Sounds.shootScepter')
+        line = line.replace('Sounds.boom', 'Sounds.explosion')
+        line = line.replace('Sounds.largeExplosion', 'Sounds.explosion')
+        line = line.replace('Sounds.missileLaunch', 'Sounds.shootMissileLarge')
+        line = line.replace('Sounds.flame2', 'Sounds.shootFlame')
+        line = line.replace('Sounds.missile', 'Sounds.shootMissile')
+        line = line.replace('Sounds.artillery', 'Sounds.shootArtillery')
+        return line
+    }
+}
+
+tasks.named('compileJava'){
+    dependsOn 'prepareV8Sources'
 }
 
 //java 8 backwards compatibility flag
