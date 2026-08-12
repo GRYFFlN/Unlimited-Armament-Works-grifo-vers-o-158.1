@@ -37,6 +37,10 @@ tasks.register('prepareV8Sources', Copy){
         line = line.replace('new LiquidDisplay(', 'mindustry.world.meta.StatValues.displayLiquid(')
         line = line.replace('new ItemDisplay(', 'mindustry.world.meta.StatValues.displayItem(')
 
+        // MultiCrafterLib v2 removed parameterized IOEntry constructors.
+        // Route legacy recipe construction through UAW's compatibility helper.
+        line = line.replace('new IOEntry(', 'new UAW.world.blocks.multicrafters.RecipeEntry(')
+
         line = line.replace('Sounds.smelter', 'Sounds.loopSmelter')
         line = line.replace('Sounds.plasmaboom', 'Sounds.explosion')
         line = line.replace('Sounds.missileSmall', 'Sounds.shootMissileSmall')
