@@ -19,29 +19,24 @@ java{
 }
 
 ext{
-    //the build number that this mod is made for
     mindustryVersion = 'v159.7'
     jabelVersion = "93fde537c7"
     isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
     sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 }
 
-// Build a compatibility copy of the Java source for Mindustry v159.7.
 tasks.register('prepareV8Sources', Copy){
     from("src")
     into(v8SourceDir)
 
     filteringCharset = 'UTF-8'
     filter { String line ->
-        // Unit ammo types were removed from UnitType in v8.
         if(line.contains('import mindustry.type.ammo.ItemAmmoType;')) return null
         if(line.matches('.*ammoType\\s*=\\s*new\\s+ItemAmmoType\\(.*')) return null
 
-        // ItemDisplay/LiquidDisplay were replaced by StatValues display helpers.
         line = line.replace('new LiquidDisplay(', 'mindustry.world.meta.StatValues.displayLiquid(')
         line = line.replace('new ItemDisplay(', 'mindustry.world.meta.StatValues.displayItem(')
 
-        // Legacy sound identifiers renamed in v8.
         line = line.replace('Sounds.smelter', 'Sounds.loopSmelter')
         line = line.replace('Sounds.plasmaboom', 'Sounds.explosion')
         line = line.replace('Sounds.missileSmall', 'Sounds.shootMissileSmall')
@@ -60,7 +55,6 @@ tasks.named('compileJava'){
     dependsOn 'prepareV8Sources'
 }
 
-//java 8 backwards compatibility flag
 allprojects{
     tasks.withType(JavaCompile).tap{
         configureEach{
@@ -73,14 +67,12 @@ dependencies{
     compileOnly "com.github.Anuken.Arc:arc-core:$mindustryVersion"
     compileOnly "com.github.Anuken.Mindustry:core:$mindustryVersion"
 
-    // v1.7 still references removed Sounds.machine at runtime on current v8.
-    // Use the maintained v8 fork instead.
-    implementation "com.github.lu69159:MultiCrafterLibV8:ca0db1a80c3ea5091a878538f6847a28bcf270a3"
+    // Downloaded by CI from the MultiCrafterLibV8 0.1 release.
+    implementation files('libs/MultiCrafterLibV8-2.0.0.jar')
 
     annotationProcessor "com.github.Anuken:jabel:$jabelVersion"
 }
 
-//force arc version
 configurations.configureEach{
     resolutionStrategy.eachDependency { details ->
         if(details.requested.group == 'com.github.Anuken.Arc'){
