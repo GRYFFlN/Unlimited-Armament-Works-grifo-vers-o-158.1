@@ -3,7 +3,7 @@ apply plugin: "java"
 version = '1.0'
 
 // Mindustry v8 removed/renamed several APIs used by the legacy source tree.
-// Keep the original sources intact and generate a v158.1-compatible source tree at build time.
+// Keep the original sources intact and generate a v159.7-compatible source tree at build time.
 def v8SourceDir = layout.buildDirectory.dir("generated-v8-src")
 sourceSets.main.java.srcDirs = [v8SourceDir]
 
@@ -20,14 +20,13 @@ java{
 
 ext{
     //the build number that this mod is made for
-    mindustryVersion = 'v158.1'
+    mindustryVersion = 'v159.7'
     jabelVersion = "93fde537c7"
     isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
     sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 }
 
-// Build a compatibility copy of the Java source for v158.1.
-// Changes here mirror API removals/renames verified against Mindustry v158.1 sources/assets.
+// Build a compatibility copy of the Java source for Mindustry v159.7.
 tasks.register('prepareV8Sources', Copy){
     from("src")
     into(v8SourceDir)
@@ -42,7 +41,7 @@ tasks.register('prepareV8Sources', Copy){
         line = line.replace('new LiquidDisplay(', 'mindustry.world.meta.StatValues.displayLiquid(')
         line = line.replace('new ItemDisplay(', 'mindustry.world.meta.StatValues.displayItem(')
 
-        // Sound identifiers now follow the v158.1 asset identifiers.
+        // Legacy sound identifiers renamed in v8.
         line = line.replace('Sounds.smelter', 'Sounds.loopSmelter')
         line = line.replace('Sounds.plasmaboom', 'Sounds.explosion')
         line = line.replace('Sounds.missileSmall', 'Sounds.shootMissileSmall')
@@ -74,7 +73,9 @@ dependencies{
     compileOnly "com.github.Anuken.Arc:arc-core:$mindustryVersion"
     compileOnly "com.github.Anuken.Mindustry:core:$mindustryVersion"
 
-    implementation "com.github.liplum:MultiCrafterLib:v1.7"
+    // v1.7 still references removed Sounds.machine at runtime on current v8.
+    // Use the maintained v8 fork instead.
+    implementation "com.github.lu69159:MultiCrafterLibV8:ca0db1a80c3ea5091a878538f6847a28bcf270a3"
 
     annotationProcessor "com.github.Anuken:jabel:$jabelVersion"
 }
@@ -98,12 +99,10 @@ tasks.register('jarAndroid'){
 
         if(!platformRoot) throw new GradleException("No android.jar found. Ensure that you have an Android platform installed.")
 
-        //collect dependencies needed for desugaring
         def dependencies = (configurations.compileClasspath.asList() + configurations.runtimeClasspath.asList() + [new File(platformRoot, "android.jar")]).collect{ "--classpath $it.path" }.join(" ")
 
         def d8 = isWindows ? "d8.bat" : "d8"
 
-        //dex and desugar files - this requires d8 in your PATH
         "$d8 $dependencies --min-api 14 --output ${project.name}Android.jar ${project.name}Desktop.jar"
                 .execute(null, new File("build/libs")).waitForProcessOutput(System.out, System.err)
     }
