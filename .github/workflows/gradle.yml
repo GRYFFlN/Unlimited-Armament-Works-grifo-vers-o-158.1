@@ -1,6 +1,9 @@
 name: Build Mod
 
 on:
+  push:
+    branches:
+      - agent/mindustry-v159.7-clean-port
   workflow_dispatch:
 
 jobs:
@@ -24,9 +27,6 @@ jobs:
           test -n "$BUILD_TOOLS"
           echo "$BUILD_TOOLS" >> "$GITHUB_PATH"
 
-      # Pin the source revision instead of embedding a precompiled MultiCrafter JAR.
-      # This makes MultiCrafter compile against the exact same Mindustry v159.7 API as UAW,
-      # preventing binary NoSuchFieldError/NoSuchMethodError crashes on Android.
       - name: Fetch pinned MultiCrafterLibV8 source
         shell: bash
         run: |
