@@ -2,101 +2,167 @@ apply plugin: "java"
 
 version = '1.0'
 
-sourceSets.main.java.srcDirs = ["src"]
-
-repositories{
-    mavenCentral()
-    maven{ url = "https://raw.githubusercontent.com/Zelaux/MindustryRepo/master/repository" }
-    maven{ url = 'https://www.jitpack.io' }
-}
-
-java{
-    targetCompatibility = 8
-    sourceCompatibility = JavaVersion.VERSION_17
-}
-
 ext{
-    //the build number that this mod is made for
-    mindustryVersion = 'v155.4'
-    jabelVersion = "93fde537c7"
+    mindustryVersion = "v159.7"
     isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
     sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 }
 
-//java 8 backwards compatibility flag
-allprojects{
-    tasks.withType(JavaCompile).tap{
-        configureEach{
-            options.compilerArgs.addAll(['--release', '8'])
-        }
+// UAW is legacy source; port it into a generated tree with a small, audited set of
+// API migrations. MultiCrafterLibV8 source is compiled in the same javac invocation,
+// against the exact same Mindustry v159.7 dependencies, to avoid binary ABI crashes.
+def portedSourceDir = layout.buildDirectory.dir("ported-src")
+sourceSets.main.java.srcDirs = [portedSourceDir, "vendor/MultiCrafterLibV8"]
+
+repositories{
+    mavenCentral()
+
+    // Match Anuken's current Java mod template: fetch the official dependencies.jar
+    // for the exact Mindustry release instead of mixing independent Arc/core artifacts.
+    ivy{
+        url = 'https://github.com/'
+        patternLayout{ artifact('/[organisation]/[module]/releases/download/[revision]/dependencies.jar') }
+        metadataSources{ artifact() }
+        content{ includeVersion("Anuken", "Mindustry", mindustryVersion) }
     }
+}
+
+java{
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
 dependencies{
-    compileOnly "com.github.Anuken.Arc:arc-core:$mindustryVersion"
-    compileOnly "com.github.Anuken.Mindustry:core:$mindustryVersion"
-
-    implementation "com.github.liplum:MultiCrafterLib:v1.7"
-
-    annotationProcessor "com.github.Anuken:jabel:$jabelVersion"
+    compileOnly "Anuken:Mindustry:$mindustryVersion"
 }
 
-//force arc version
-configurations.configureEach{
-    resolutionStrategy.eachDependency { details ->
-        if(details.requested.group == 'com.github.Anuken.Arc'){
-            details.useVersion "$mindustryVersion"
+// These substitutions correspond only to APIs proven removed/renamed by the v159.7
+// compiler or by the current Mindustry source. The original src/ tree is left intact.
+tasks.register('preparePortedSources', Copy){
+    from("src")
+    into(portedSourceDir)
+    filteringCharset = 'UTF-8'
+
+    filter { String line ->
+        // Unit ammo inventory/type was removed from UnitType.
+        if(line.contains('import mindustry.type.ammo.ItemAmmoType;')) return null
+        if(line.matches('.*ammoType\\s*=\\s*new\\s+ItemAmmoType\\(.*')) return null
+
+        // Mindustry v159.7 StatValues exposes displayItem/displayLiquid helpers;
+        // the old ItemDisplay/LiquidDisplay classes no longer exist.
+        line = line.replace('new LiquidDisplay(', 'mindustry.world.meta.StatValues.displayLiquid(')
+        line = line.replace('new ItemDisplay(', 'mindustry.world.meta.StatValues.displayItem(')
+
+        // MultiCrafterLibV8 IOEntry has only a zero-arg constructor; UAW RecipeEntry
+        // preserves the legacy Seq-based constructor API and converts to arrays.
+        line = line.replace('new IOEntry(', 'new UAW.world.blocks.multicrafters.RecipeEntry(')
+
+        // Direct sound-name migrations to the current generated sound identifiers.
+        line = line.replace('Sounds.smelter', 'Sounds.loopSmelter')
+        line = line.replace('Sounds.missileSmall', 'Sounds.shootMissileSmall')
+        line = line.replace('Sounds.missileLaunch', 'Sounds.shootMissileLarge')
+        line = line.replace('Sounds.missile', 'Sounds.shootMissile')
+        line = line.replace('Sounds.artillery', 'Sounds.shootArtillery')
+        line = line.replace('Sounds.flame2', 'Sounds.shootFlame')
+
+        // Legacy generic impact/explosion aliases no longer exist. v159.7's generic
+        // explosion sound is used for equivalent hit/death contexts in current content.
+        line = line.replace('Sounds.plasmaboom', 'Sounds.explosion')
+        line = line.replace('Sounds.boom', 'Sounds.explosion')
+        line = line.replace('Sounds.largeExplosion', 'Sounds.explosion')
+
+        // shootBig was a legacy generic heavy-shot alias; use the current heavy
+        // artillery shot rather than an unrelated unit-specific sound.
+        line = line.replace('Sounds.shootBig', 'Sounds.shootArtillery')
+        return line
+    }
+}
+
+tasks.register('verifyPortedSources'){
+    dependsOn 'preparePortedSources'
+    doLast{
+        def forbidden = [
+            'mindustry.type.ammo.ItemAmmoType',
+            'new ItemAmmoType(',
+            'new ItemDisplay(',
+            'new LiquidDisplay(',
+            'new IOEntry(',
+            'Sounds.smelter',
+            'Sounds.plasmaboom',
+            'Sounds.missileSmall',
+            'Sounds.shootBig',
+            'Sounds.boom',
+            'Sounds.largeExplosion',
+            'Sounds.missileLaunch',
+            'Sounds.flame2',
+            'Sounds.missile;',
+            'Sounds.artillery'
+        ]
+
+        def failures = []
+        fileTree(portedSourceDir).matching{ include '**/*.java' }.files.each{ f ->
+            def text = f.getText('UTF-8')
+            forbidden.each{ token ->
+                if(text.contains(token)) failures << "${f}: legacy token '${token}'"
+            }
+        }
+
+        // Guard specifically against the Android crash that started this port.
+        fileTree('vendor/MultiCrafterLibV8').matching{ include '**/*.java' }.files.each{ f ->
+            def text = f.getText('UTF-8')
+            if(text.contains('Sounds.machine')) failures << "${f}: removed Sounds.machine"
+        }
+
+        if(!failures.isEmpty()){
+            throw new GradleException("v159.7 port verification failed:\n" + failures.join('\n'))
         }
     }
+}
+
+tasks.named('compileJava'){
+    dependsOn 'verifyPortedSources'
+    options.release = 17
 }
 
 tasks.register('jarAndroid'){
     dependsOn "jar"
+    def projectName = project.name
 
     doLast{
-        if(!sdkRoot || !new File(sdkRoot).exists()) throw new GradleException("No valid Android SDK found. Ensure that ANDROID_HOME is set to your Android SDK directory.")
+        if(!sdkRoot || !new File(sdkRoot).exists()) throw new GradleException("No valid Android SDK found. Ensure ANDROID_HOME is set.")
 
         def platformRoot = new File("$sdkRoot/platforms/").listFiles().sort().reverse().find{ f -> new File(f, "android.jar").exists() }
+        if(!platformRoot) throw new GradleException("No android.jar found. Install an Android platform in the SDK.")
 
-        if(!platformRoot) throw new GradleException("No android.jar found. Ensure that you have an Android platform installed.")
-
-        //collect dependencies needed for desugaring
         def dependencies = (configurations.compileClasspath.asList() + configurations.runtimeClasspath.asList() + [new File(platformRoot, "android.jar")]).collect{ "--classpath $it.path" }.join(" ")
-
         def d8 = isWindows ? "d8.bat" : "d8"
 
-        //dex and desugar files - this requires d8 in your PATH
-        "$d8 $dependencies --min-api 14 --output ${project.name}Android.jar ${project.name}Desktop.jar"
-                .execute(null, new File("build/libs")).waitForProcessOutput(System.out, System.err)
+        // Mindustry v159.7 and the official JavaModTemplate target Android API 21.
+        def process = "$d8 $dependencies --min-api 21 --output ${projectName}Android.jar ${projectName}Desktop.jar"
+            .execute(null, new File("build/libs"))
+        process.waitForProcessOutput(System.out, System.err)
+        if(process.exitValue() != 0) throw new GradleException("D8 failed with exit code ${process.exitValue()}")
     }
 }
 
 jar{
     archiveFileName = "${project.name}Desktop.jar"
 
-    from{
-        configurations.runtimeClasspath.collect{ it.isDirectory() ? it : zipTree(it) }
-    }
-
-    from(projectDir){
-        include "mod.hjson"
-    }
-
-    from("assets/"){
-        include "**"
-    }
+    // MultiCrafterLibV8 is compiled from source above, so no precompiled library JAR
+    // is merged into this archive.
+    from(projectDir){ include "mod.hjson" }
+    from("assets/"){ include "**" }
 }
 
 tasks.register('deploy', Jar){
+    def projectName = project.name
     dependsOn jarAndroid
     dependsOn jar
-    archiveFileName = "${project.name}.jar"
+    archiveFileName = "${projectName}.jar"
 
-    from{ [zipTree("build/libs/${project.name}Desktop.jar"), zipTree("build/libs/${project.name}Android.jar")] }
+    from{ [zipTree("build/libs/${projectName}Desktop.jar"), zipTree("build/libs/${projectName}Android.jar")] }
 
     doLast{
-        delete{
-            delete "build/libs/${project.name}Android.jar"
-        }
+        delete{ delete "build/libs/${projectName}Android.jar" }
     }
 }
