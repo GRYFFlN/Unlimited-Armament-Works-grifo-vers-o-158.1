@@ -14,8 +14,8 @@ repositories{
 }
 
 java{
-    targetCompatibility = 8
     sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
 ext{
@@ -56,10 +56,8 @@ tasks.named('compileJava'){
 }
 
 allprojects{
-    tasks.withType(JavaCompile).tap{
-        configureEach{
-            options.compilerArgs.addAll(['--release', '8'])
-        }
+    tasks.withType(JavaCompile).configureEach{
+        options.release = 17
     }
 }
 
@@ -95,7 +93,7 @@ tasks.register('jarAndroid'){
 
         def d8 = isWindows ? "d8.bat" : "d8"
 
-        "$d8 $dependencies --min-api 14 --output ${project.name}Android.jar ${project.name}Desktop.jar"
+        "$d8 $dependencies --min-api 26 --output ${project.name}Android.jar ${project.name}Desktop.jar"
                 .execute(null, new File("build/libs")).waitForProcessOutput(System.out, System.err)
     }
 }
