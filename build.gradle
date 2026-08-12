@@ -2,7 +2,10 @@ apply plugin: "java"
 
 version = '1.0'
 
-sourceSets.main.java.srcDirs = ["src"]
+// Mindustry v8 removed/renamed several APIs used by the legacy source tree.
+// Keep the original sources intact and generate a v159.7-compatible source tree at build time.
+def v8SourceDir = layout.buildDirectory.dir("generated-v8-src")
+sourceSets.main.java.srcDirs = [v8SourceDir]
 
 repositories{
     mavenCentral()
@@ -11,24 +14,54 @@ repositories{
 }
 
 java{
-    targetCompatibility = 8
     sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
 ext{
-    //the build number that this mod is made for
-    mindustryVersion = 'v155.4'
+    mindustryVersion = 'v159.7'
     jabelVersion = "93fde537c7"
     isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
     sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 }
 
-//java 8 backwards compatibility flag
+tasks.register('prepareV8Sources', Copy){
+    from("src")
+    into(v8SourceDir)
+
+    filteringCharset = 'UTF-8'
+    filter { String line ->
+        if(line.contains('import mindustry.type.ammo.ItemAmmoType;')) return null
+        if(line.matches('.*ammoType\\s*=\\s*new\\s+ItemAmmoType\\(.*')) return null
+
+        line = line.replace('new LiquidDisplay(', 'mindustry.world.meta.StatValues.displayLiquid(')
+        line = line.replace('new ItemDisplay(', 'mindustry.world.meta.StatValues.displayItem(')
+
+        // MultiCrafterLib v2 removed parameterized IOEntry constructors.
+        // Route legacy recipe construction through UAW's compatibility helper.
+        line = line.replace('new IOEntry(', 'new UAW.world.blocks.multicrafters.RecipeEntry(')
+
+        line = line.replace('Sounds.smelter', 'Sounds.loopSmelter')
+        line = line.replace('Sounds.plasmaboom', 'Sounds.explosion')
+        line = line.replace('Sounds.missileSmall', 'Sounds.shootMissileSmall')
+        line = line.replace('Sounds.shootBig', 'Sounds.shootScepter')
+        line = line.replace('Sounds.boom', 'Sounds.explosion')
+        line = line.replace('Sounds.largeExplosion', 'Sounds.explosion')
+        line = line.replace('Sounds.missileLaunch', 'Sounds.shootMissileLarge')
+        line = line.replace('Sounds.flame2', 'Sounds.shootFlame')
+        line = line.replace('Sounds.missile', 'Sounds.shootMissile')
+        line = line.replace('Sounds.artillery', 'Sounds.shootArtillery')
+        return line
+    }
+}
+
+tasks.named('compileJava'){
+    dependsOn 'prepareV8Sources'
+}
+
 allprojects{
-    tasks.withType(JavaCompile).tap{
-        configureEach{
-            options.compilerArgs.addAll(['--release', '8'])
-        }
+    tasks.withType(JavaCompile).configureEach{
+        options.release = 17
     }
 }
 
@@ -36,12 +69,12 @@ dependencies{
     compileOnly "com.github.Anuken.Arc:arc-core:$mindustryVersion"
     compileOnly "com.github.Anuken.Mindustry:core:$mindustryVersion"
 
-    implementation "com.github.liplum:MultiCrafterLib:v1.7"
+    // Downloaded by CI from the MultiCrafterLibV8 0.1 release.
+    implementation files('libs/MultiCrafterLibV8-2.0.0.jar')
 
     annotationProcessor "com.github.Anuken:jabel:$jabelVersion"
 }
 
-//force arc version
 configurations.configureEach{
     resolutionStrategy.eachDependency { details ->
         if(details.requested.group == 'com.github.Anuken.Arc'){
@@ -60,13 +93,11 @@ tasks.register('jarAndroid'){
 
         if(!platformRoot) throw new GradleException("No android.jar found. Ensure that you have an Android platform installed.")
 
-        //collect dependencies needed for desugaring
         def dependencies = (configurations.compileClasspath.asList() + configurations.runtimeClasspath.asList() + [new File(platformRoot, "android.jar")]).collect{ "--classpath $it.path" }.join(" ")
 
         def d8 = isWindows ? "d8.bat" : "d8"
 
-        //dex and desugar files - this requires d8 in your PATH
-        "$d8 $dependencies --min-api 14 --output ${project.name}Android.jar ${project.name}Desktop.jar"
+        "$d8 $dependencies --min-api 26 --output ${project.name}Android.jar ${project.name}Desktop.jar"
                 .execute(null, new File("build/libs")).waitForProcessOutput(System.out, System.err)
     }
 }
